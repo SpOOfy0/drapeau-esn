@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qui a le drapeau ? · ESN Marseille</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #fff; color: #241e20;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main { max-width: 480px; margin: 0 auto; padding: 20px 20px 40px; }
+  .marque { font-size: 14px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #f47b20; margin: 0 0 16px; }
+  .actuel { border: 3px solid #f47b20; border-radius: 16px; padding: 24px 16px; text-align: center; }
+  .actuel.flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { 0% { background: #f47b20; transform: scale(1.04); } 100% { background: #fff; transform: scale(1); } }
+  #nom { font-size: clamp(40px, 14vw, 64px); font-weight: 900; line-height: 1.05; margin: 0; color: #f47b20; text-transform: uppercase; overflow-wrap: anywhere; }
+  .a-le { font-size: 22px; font-weight: 700; margin: 8px 0 4px; }
+  #depuis { font-size: 18px; margin: 0; }
+  form { margin: 24px 0 32px; }
+  label { display: block; font-weight: 700; margin-bottom: 8px; font-size: 18px; }
+  input {
+    width: 100%; font-size: 20px; padding: 14px 16px; border: 2px solid #241e20;
+    border-radius: 12px; color: #241e20; background: #fff;
+  }
+  input:focus { outline: 3px solid #f47b20; outline-offset: 2px; }
+  button {
+    width: 100%; margin-top: 12px; font-size: 22px; font-weight: 800; padding: 18px;
+    border: 0; border-radius: 12px; background: #f47b20; color: #241e20; cursor: pointer;
+  }
+  button:active { transform: scale(.98); }
+  button:disabled { opacity: .6; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  ol { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid #e6e1e0; font-size: 17px; }
+  li span:first-child { font-weight: 700; overflow-wrap: anywhere; }
+  li span:last-child { color: #6b6264; white-space: nowrap; }
+  #etat { font-size: 13px; color: #6b6264; margin-top: 16px; min-height: 1em; }
+  #etat.erreur { color: #b3261e; font-weight: 700; }
+</style>
+</head>
+<body>
+<main>
+  <p class="marque">ESN Marseille · Drapeau</p>
+
+  <section class="actuel" id="carte" aria-live="polite">
+    <p id="nom">…</p>
+    <p class="a-le">a le drapeau</p>
+    <p id="depuis">&nbsp;</p>
+  </section>
+
+  <form id="form">
+    <label for="prenom">Ton prénom</label>
+    <input id="prenom" name="prenom" maxlength="30" autocomplete="given-name" autocapitalize="words" required>
+    <button id="bouton" type="submit">Je prends le drapeau</button>
+  </form>
+
+  <h2>Les 10 dernières prises</h2>
+  <ol id="historique"></ol>
+  <p id="etat"></p>
+</main>
+
+<script>
+// ===== À REMPLIR : Supabase > Project Settings > API Keys / Data API =====
+const SUPABASE_URL = "https://kmvvqruhmerfutvnsdkh.supabase.co";
+const SUPABASE_KEY = "sb_publishable_pycazlkfnCCm9n3027xRzQ_vb9dZspb";   // clé "publishable" ou "anon public"
+// ==========================================================================
+
+const API = SUPABASE_URL + "/rest/v1/prises";
+const headers = { apikey: SUPABASE_KEY, "Content-Type": "application/json" };
+if (SUPABASE_KEY.startsWith("eyJ")) headers.Authorization = "Bearer " + SUPABASE_KEY; // ancienne clé anon
+
+const $ = (id) => document.getElementById(id);
+let prises = [];
+let dernierId = null;
+
+function depuis(date) {
+  const s = Math.max(0, (Date.now() - new Date(date)) / 1000);
+  if (s < 60) return "à l'instant";
+  const m = Math.floor(s / 60); if (m < 60) return "depuis " + m + " min";
+  const h = Math.floor(m / 60); if (h < 24) return "depuis " + h + " h";
+  const j = Math.floor(h / 24); return "depuis " + j + (j > 1 ? " jours" : " jour");
+}
+
+function quand(date) {
+  return new Date(date).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function afficher() {
+  const actuel = prises[0];
+  $("nom").textContent = actuel ? actuel.prenom : "Personne";
+  $("depuis").textContent = actuel ? depuis(actuel.pris_le) : "";
+  if (actuel && dernierId !== null && actuel.id !== dernierId) {
+    const c = $("carte"); c.classList.remove("flash"); void c.offsetWidth; c.classList.add("flash");
+  }
+  if (actuel) dernierId = actuel.id;
+  const ol = $("historique"); ol.replaceChildren();
+  for (const p of prises) {
+    const li = document.createElement("li");
+    const a = document.createElement("span"); a.textContent = p.prenom;
+    const b = document.createElement("span"); b.textContent = quand(p.pris_le);
+    li.append(a, b); ol.append(li);
+  }
+}
+
+function etat(msg, erreur) { $("etat").textContent = msg; $("etat").className = erreur ? "erreur" : ""; }
+
+async function charger() {
+  try {
+    const r = await fetch(API + "?select=id,prenom,pris_le&order=id.desc&limit=10", { headers, cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    prises = await r.json();
+    afficher();
+    etat("Mis à jour automatiquement toutes les 5 secondes");
+  } catch (e) {
+    etat("Connexion impossible, nouvel essai dans 5 s…", true);
+  }
+}
+
+$("form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const prenom = $("prenom").value.trim().slice(0, 30);
+  if (!prenom) return;
+  $("bouton").disabled = true;
+  try {
+    const r = await fetch(API, { method: "POST", headers: { ...headers, Prefer: "return=representation" }, body: JSON.stringify({ prenom }) });
+    if (!r.ok) throw new Error(r.status);
+    const [nouvelle] = await r.json();
+    prises = [nouvelle, ...prises.filter((p) => p.id !== nouvelle.id)].slice(0, 10);
+    afficher();
+    $("prenom").value = "";
+    $("prenom").blur();
+  } catch (e) {
+    etat("Oups, ça n'a pas marché. Réessaie !", true);
+  } finally {
+    setTimeout(() => ($("bouton").disabled = false), 1500);
+  }
+});
+
+charger();
+setInterval(charger, 5000);
+</script>
+</body>
+</html>
